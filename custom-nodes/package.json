@@ -1,0 +1,14 @@
+{
+  "name": "n8n-custom-nodes",
+  "version": "1.0.0",
+  "description": "Custom nodes for n8n automations",
+  "main": "index.js",
+  "scripts": {
+    "build": "echo 'Build custom nodes here'",
+    "test": "echo 'Test custom nodes here'"
+  },
+  "keywords": ["n8n", "custom-nodes"],
+  "author": "",
+  "license": "MIT",
+  "dependencies": {}
+}

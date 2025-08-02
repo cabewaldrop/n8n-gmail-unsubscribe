@@ -1,0 +1,292 @@
+{
+  "name": "Gmail Auto-Unsubscribe Workflow",
+  "nodes": [
+    {
+      "id": "1",
+      "name": "Gmail Trigger",
+      "type": "n8n-nodes-base.gmailTrigger",
+      "typeVersion": 1.2,
+      "position": [250, 300],
+      "parameters": {
+        "event": "messageReceived",
+        "simple": true,
+        "filters": {
+          "readStatus": "unread"
+        }
+      },
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "1",
+          "name": "Gmail OAuth2"
+        }
+      }
+    },
+    {
+      "id": "2",
+      "name": "Get Email Content",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [450, 300],
+      "parameters": {
+        "resource": "message",
+        "operation": "get",
+        "messageId": "={{ $json.id }}",
+        "options": {
+          "simple": false
+        }
+      },
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "1",
+          "name": "Gmail OAuth2"
+        }
+      }
+    },
+    {
+      "id": "3",
+      "name": "Extract Email HTML",
+      "type": "n8n-nodes-base.html",
+      "typeVersion": 1,
+      "position": [650, 300],
+      "parameters": {
+        "operation": "extractHtmlContent",
+        "dataPropertyName": "payload.body.data",
+        "extractionValues": {
+          "values": [
+            {
+              "key": "unsubscribeLinks",
+              "cssSelector": "a",
+              "returnValue": "html",
+              "multiple": true
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "4",
+      "name": "Filter Unsubscribe Links",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [850, 300],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": false,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "a1b2c3d4",
+              "leftValue": "={{ $json.unsubscribeLinks }}",
+              "rightValue": "unsubscribe",
+              "operator": {
+                "type": "string",
+                "operation": "contains"
+              }
+            }
+          ],
+          "combinator": "or"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "5",
+      "name": "Follow Unsubscribe Link",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1050, 200],
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $json.unsubscribeLink }}",
+        "authentication": "none",
+        "options": {
+          "followRedirects": true,
+          "ignoreResponseCode": true,
+          "timeout": 30000
+        }
+      }
+    },
+    {
+      "id": "6",
+      "name": "Mark Email as Read",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [1250, 200],
+      "parameters": {
+        "resource": "message",
+        "operation": "markAsRead",
+        "messageId": "={{ $node['Gmail Trigger'].json.id }}"
+      },
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "1",
+          "name": "Gmail OAuth2"
+        }
+      }
+    },
+    {
+      "id": "7",
+      "name": "Add Unsubscribed Label",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [1250, 350],
+      "parameters": {
+        "resource": "message",
+        "operation": "addLabels",
+        "messageId": "={{ $node['Gmail Trigger'].json.id }}",
+        "labelIds": ["UNSUBSCRIBED"]
+      },
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "1",
+          "name": "Gmail OAuth2"
+        }
+      }
+    },
+    {
+      "id": "8",
+      "name": "Log Unsubscribe Action",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [1450, 275],
+      "parameters": {
+        "mode": "manual",
+        "duplicateItem": false,
+        "assignments": {
+          "assignments": [
+            {
+              "id": "e1f2g3h4",
+              "name": "action",
+              "value": "unsubscribed",
+              "type": "string"
+            },
+            {
+              "id": "i5j6k7l8",
+              "name": "email",
+              "value": "={{ $node['Gmail Trigger'].json.from }}",
+              "type": "string"
+            },
+            {
+              "id": "m9n0o1p2",
+              "name": "subject",
+              "value": "={{ $node['Gmail Trigger'].json.subject }}",
+              "type": "string"
+            },
+            {
+              "id": "q3r4s5t6",
+              "name": "timestamp",
+              "value": "={{ new Date().toISOString() }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "9",
+      "name": "No Unsubscribe Link",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [1050, 400],
+      "parameters": {}
+    }
+  ],
+  "connections": {
+    "Gmail Trigger": {
+      "main": [
+        [
+          {
+            "node": "Get Email Content",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Email Content": {
+      "main": [
+        [
+          {
+            "node": "Extract Email HTML",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract Email HTML": {
+      "main": [
+        [
+          {
+            "node": "Filter Unsubscribe Links",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filter Unsubscribe Links": {
+      "main": [
+        [
+          {
+            "node": "Follow Unsubscribe Link",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "No Unsubscribe Link",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Follow Unsubscribe Link": {
+      "main": [
+        [
+          {
+            "node": "Mark Email as Read",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark Email as Read": {
+      "main": [
+        [
+          {
+            "node": "Add Unsubscribed Label",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Add Unsubscribed Label": {
+      "main": [
+        [
+          {
+            "node": "Log Unsubscribe Action",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": true
+  }
+}

@@ -1,0 +1,325 @@
+{
+  "name": "Gmail Auto-Unsubscribe Workflow (Final)",
+  "nodes": [
+    {
+      "id": "1",
+      "name": "Gmail Trigger",
+      "type": "n8n-nodes-base.gmailTrigger",
+      "typeVersion": 1.2,
+      "position": [250, 300],
+      "parameters": {
+        "event": "messageReceived",
+        "simple": true,
+        "filters": {
+          "readStatus": "unread"
+        }
+      },
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "1",
+          "name": "Gmail OAuth2"
+        }
+      }
+    },
+    {
+      "id": "2",
+      "name": "Get Email Content",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [450, 300],
+      "parameters": {
+        "resource": "message",
+        "operation": "get",
+        "messageId": "={{ $json.id }}",
+        "options": {
+          "simple": false
+        }
+      },
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "1",
+          "name": "Gmail OAuth2"
+        }
+      }
+    },
+    {
+      "id": "3",
+      "name": "Decode Email Body",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [650, 300],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Gmail returns email body as base64 encoded\nconst emailData = $input.item.json;\nlet htmlContent = '';\n\n// Check if email has parts (multipart email)\nif (emailData.payload && emailData.payload.parts) {\n  for (const part of emailData.payload.parts) {\n    if (part.mimeType === 'text/html' && part.body && part.body.data) {\n      // Decode base64\n      htmlContent = Buffer.from(part.body.data, 'base64').toString('utf-8');\n      break;\n    }\n  }\n} else if (emailData.payload && emailData.payload.body && emailData.payload.body.data) {\n  // Simple email with body directly\n  htmlContent = Buffer.from(emailData.payload.body.data, 'base64').toString('utf-8');\n}\n\n// Also get the email metadata\nconst headers = emailData.payload.headers || [];\nconst fromHeader = headers.find(h => h.name === 'From');\nconst subjectHeader = headers.find(h => h.name === 'Subject');\n\nreturn {\n  htmlContent,\n  from: fromHeader ? fromHeader.value : '',\n  subject: subjectHeader ? subjectHeader.value : '',\n  messageId: emailData.id,\n  threadId: emailData.threadId\n};"
+      }
+    },
+    {
+      "id": "4",
+      "name": "Extract Unsubscribe Links",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [850, 300],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const htmlContent = $input.item.json.htmlContent || '';\nconst messageData = $input.item.json;\n\n// Regular expression to find all links\nconst linkRegex = /<a[^>]+href=[\"']([^\"']+)[\"'][^>]*>([^<]*)<\\/a>/gi;\nconst unsubscribeLinks = [];\n\n// Find all links that might be unsubscribe links\nlet match;\nwhile ((match = linkRegex.exec(htmlContent)) !== null) {\n  const href = match[1];\n  const linkText = match[2];\n  \n  // Check if link or text contains unsubscribe keywords\n  if (href.toLowerCase().includes('unsubscribe') || \n      linkText.toLowerCase().includes('unsubscribe') ||\n      href.toLowerCase().includes('opt-out') ||\n      linkText.toLowerCase().includes('opt out') ||\n      href.toLowerCase().includes('remove') ||\n      linkText.toLowerCase().includes('manage preferences')) {\n    unsubscribeLinks.push({\n      url: href,\n      text: linkText\n    });\n  }\n}\n\n// Also check for List-Unsubscribe header\nconst emailFullData = $node['Get Email Content'].json;\nif (emailFullData && emailFullData.payload && emailFullData.payload.headers) {\n  const headers = emailFullData.payload.headers;\n  const listUnsubscribeHeader = headers.find(h => h.name === 'List-Unsubscribe');\n  if (listUnsubscribeHeader) {\n    // Extract URL from List-Unsubscribe header\n    const urlMatch = listUnsubscribeHeader.value.match(/<([^>]+)>/);\n    if (urlMatch && urlMatch[1].startsWith('http')) {\n      unsubscribeLinks.unshift({\n        url: urlMatch[1],\n        text: 'List-Unsubscribe Header',\n        priority: true\n      });\n    }\n  }\n}\n\nreturn {\n  ...messageData,\n  unsubscribeLinks,\n  hasUnsubscribeLink: unsubscribeLinks.length > 0  // This is already a boolean\n};"
+      }
+    },
+    {
+      "id": "5",
+      "name": "Has Unsubscribe Link?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [1050, 300],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": false,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "a1b2c3d4",
+              "leftValue": "={{ $json.hasUnsubscribeLink }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "6",
+      "name": "Follow Unsubscribe Link",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1250, 200],
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $json.unsubscribeLinks[0].url }}",
+        "authentication": "none",
+        "options": {
+          "followRedirects": true,
+          "ignoreResponseCode": true,
+          "timeout": 30000,
+          "response": {
+            "response": {
+              "fullResponse": true
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "7",
+      "name": "Mark Email as Read",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [1450, 200],
+      "parameters": {
+        "resource": "message",
+        "operation": "markAsRead",
+        "messageId": "={{ $json.messageId }}"
+      },
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "1",
+          "name": "Gmail OAuth2"
+        }
+      }
+    },
+    {
+      "id": "8",
+      "name": "Add Unsubscribed Label",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [1650, 200],
+      "parameters": {
+        "resource": "message",
+        "operation": "addLabels",
+        "messageId": "={{ $json.messageId }}",
+        "labelIds": ["UNSUBSCRIBED"]
+      },
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "1",
+          "name": "Gmail OAuth2"
+        }
+      }
+    },
+    {
+      "id": "9",
+      "name": "Log Result",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [1850, 275],
+      "parameters": {
+        "mode": "manual",
+        "duplicateItem": false,
+        "assignments": {
+          "assignments": [
+            {
+              "id": "e1f2g3h4",
+              "name": "action",
+              "value": "={{ $json.hasUnsubscribeLink ? 'unsubscribed' : 'no_unsubscribe_link' }}",
+              "type": "string"
+            },
+            {
+              "id": "i5j6k7l8",
+              "name": "email",
+              "value": "={{ $json.from }}",
+              "type": "string"
+            },
+            {
+              "id": "m9n0o1p2",
+              "name": "subject",
+              "value": "={{ $json.subject }}",
+              "type": "string"
+            },
+            {
+              "id": "q3r4s5t6",
+              "name": "timestamp",
+              "value": "={{ new Date().toISOString() }}",
+              "type": "string"
+            },
+            {
+              "id": "u7v8w9x0",
+              "name": "unsubscribeUrl",
+              "value": "={{ $json.unsubscribeLinks?.[0]?.url || 'none' }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "10",
+      "name": "No Unsubscribe Link",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [1250, 400],
+      "parameters": {}
+    }
+  ],
+  "connections": {
+    "Gmail Trigger": {
+      "main": [
+        [
+          {
+            "node": "Get Email Content",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Email Content": {
+      "main": [
+        [
+          {
+            "node": "Decode Email Body",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Decode Email Body": {
+      "main": [
+        [
+          {
+            "node": "Extract Unsubscribe Links",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract Unsubscribe Links": {
+      "main": [
+        [
+          {
+            "node": "Has Unsubscribe Link?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has Unsubscribe Link?": {
+      "main": [
+        [
+          {
+            "node": "Follow Unsubscribe Link",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "No Unsubscribe Link",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Follow Unsubscribe Link": {
+      "main": [
+        [
+          {
+            "node": "Mark Email as Read",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark Email as Read": {
+      "main": [
+        [
+          {
+            "node": "Add Unsubscribed Label",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Add Unsubscribed Label": {
+      "main": [
+        [
+          {
+            "node": "Log Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "No Unsubscribe Link": {
+      "main": [
+        [
+          {
+            "node": "Log Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": true
+  }
+}
